@@ -3,8 +3,32 @@
 
 #include <QObject>
 #include <QNetworkAccessManager>
+#include <QDialog>
+#include <QVBoxLayout>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QProgressBar>
+#include <QPushButton>
+class DownloadDialog : public QDialog
+{
+    Q_OBJECT
 
-class DownloadDialog; // 前向声明
+public:
+    explicit DownloadDialog(const QString &fileName, QWidget *parent = nullptr);
+
+    void setProgress(qint64 received, qint64 total);
+    void setSpeed(const QString &speed);
+    void setTimeLeft(const QString &timeLeft);
+    bool wasCanceled() const;
+
+private:
+    QProgressBar *m_progressBar;
+    QLabel *m_infoLabel;
+    QLabel *m_speedLabel;
+    QLabel *m_timeLabel;
+    QPushButton *m_cancelButton;
+    bool m_canceled;
+};
 
 class FileDownloader : public QObject
 {
