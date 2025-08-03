@@ -12,43 +12,107 @@ bool copyFileToFilesFolder(const QString &sourceFilePath)
     // 检查源文件是否存在
     QFileInfo sourceInfo(sourceFilePath);
     if (!sourceInfo.exists()) {
-        qDebug() << "源文件不存在:" << sourceFilePath;
+        QMessageBox::warning(nullptr, "错误", "源文件不存在：" + sourceFilePath);
         return false;
     }
 
-    // 确保 ./files 目录存在，如果不存在则创建
-    QDir filesDir("./files");
-    if (!filesDir.exists()) {
-        if (!filesDir.mkpath(".")) {
-            qDebug() << "无法创建 ./files 目录";
+    if (!sourceInfo.isFile()) {
+        QMessageBox::warning(nullptr, "错误", "路径不是文件：" + sourceFilePath);
+        return false;
+    }
+
+    // 构建目标目录：当前可执行程序所在目录下的 files 文件夹
+    QDir currentDir = QDir::current();
+    QString targetDirPath = currentDir.filePath("files");
+    QDir targetDir(targetDirPath);
+
+    // 如果 files 文件夹不存在，则创建
+    if (!targetDir.exists()) {
+        if (!currentDir.mkdir("files")) {
+            QMessageBox::warning(nullptr, "错误", "无法创建 files 文件夹！");
             return false;
         }
-        qDebug() << "已创建 ./files 目录";
     }
 
-    // 构造目标文件路径
-    QString destinationFilePath = "./files/" + sourceInfo.fileName();
+    // 构建目标文件路径
+    QString targetFilePath = targetDir.filePath(sourceInfo.fileName());
 
-    // 如果目标文件已存在，可以选择删除或重命名
-    QFileInfo destinationInfo(destinationFilePath);
-    if (destinationInfo.exists()) {
-        qDebug() << "目标文件已存在，将覆盖:" << destinationFilePath;
-        // 或者您可以选择重命名文件：
-        // destinationFilePath = "./files/" + sourceInfo.baseName() +
-        //                      "_" + QDateTime::currentDateTime().toString("yyyyMMdd_hhmmss") +
-        //                      "." + sourceInfo.suffix();
-    }
-
-    // 执行文件复制
-    if (QFile::copy(sourceFilePath, destinationFilePath)) {
-        qDebug() << "文件复制成功:" << sourceFilePath << " -> " << destinationFilePath;
-        return true;
-    } else {
-        qDebug() << "文件复制失败:" << sourceFilePath;
+    // 打开源文件
+    QFile sourceFile(sourceFilePath);
+    if (!sourceFile.open(QIODevice::ReadOnly)) {
+        //QMessageBox::warning(nullptr, "错误", "无法打开源文件！");
         return false;
     }
-}
-QString getPreferredLocalIP()
+
+    // 打开目标文件
+    QFile destFile(targetFilePath);
+    if (!destFile.open(QIODevice::WriteOnly)) {
+        sourceFile.close();
+        //QMessageBox::warning(nullptr, "错误", "无法创建目标文件！");
+        return false;
+    }
+
+    // 创建进度条对话框
+    QProgressDialog progress("正在拷贝文件...", "取消", 0, 100, nullptr);
+    progress.setWindowModality(Qt::WindowModal);
+    progress.setWindowTitle("文件拷贝中...");
+    progress.setValue(0);
+
+    // 分块拷贝（每次 64KB）
+    const qint64 blockSize = 65536; // 64 KB
+    qint64 totalSize = sourceInfo.size();
+    qint64 copiedSize = 0;
+    char buffer[blockSize];
+
+    bool success = true;
+
+    while (copiedSize < totalSize) {
+        // 读取数据块
+        qint64 bytesRead = sourceFile.read(buffer, blockSize);
+        if (bytesRead <= 0) {
+            break; // 读取失败或结束
+        }
+
+        // 写入数据块
+        if (destFile.write(buffer, bytesRead) != bytesRead) {
+            success = false;
+            break;
+        }
+
+        copiedSize += bytesRead;
+
+        // 更新进度条
+        int progressValue = static_cast<int>((static_cast<double>(copiedSize) / totalSize) * 100);
+        progress.setValue(progressValue);
+
+        // 处理事件循环，让界面保持响应
+        QApplication::processEvents();
+
+        // 检查用户是否点击了取消
+        if (progress.wasCanceled()) {
+            success = false;
+            break;
+        }
+    }
+
+    // 关闭文件
+    sourceFile.close();
+    destFile.close();
+
+    // 如果拷贝被取消或失败，删除部分写入的目标文件
+    if (!success) {
+        destFile.remove();
+        //QMessageBox::warning(nullptr, "提示", "文件拷贝被取消或失败！");
+        return false;
+    }
+
+    // 完成
+    progress.setValue(100);
+    QApplication::processEvents();
+
+    //QMessageBox::information(nullptr, "成功", "文件拷贝完成！");
+    return true;
+}QString getPreferredLocalIP()
 {
     // 尝试获取第一个非回环的 IPv4 地址
     QList<QHostAddress> addresses = QNetworkInterface::allAddresses();

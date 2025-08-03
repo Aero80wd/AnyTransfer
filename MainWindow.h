@@ -16,6 +16,7 @@
 #include"FileDownloader.h"
 #include<QNetworkInterface>
 #include<QRandomGenerator>
+#include<QProgressDialog>
 QT_BEGIN_NAMESPACE
 namespace Ui { class MainWindow; }
 QT_END_NAMESPACE
