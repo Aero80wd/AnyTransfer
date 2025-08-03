@@ -49,7 +49,7 @@ bool FileDownloader::downloadFile(const QString &urlString, const QString &saveP
     // 创建进度对话框
     QProgressDialog progressDialog("正在下载...", "取消", 0, 100, parentWidget);
     progressDialog.setWindowModality(Qt::WindowModal);
-    progressDialog.setMinimalDuration(0);
+    progressDialog.setMinimumDuration(0);
 
     // ✅ 关键修复：避免 maximum=0 导致进度条进入“无限模式”
     progressDialog.setMaximum(1);  // 至少为 1
