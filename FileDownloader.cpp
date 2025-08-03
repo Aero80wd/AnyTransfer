@@ -53,7 +53,7 @@ bool FileDownloader::downloadFile(const QString &urlString, const QString &saveP
     // ✅ 初始 maximum = 1，确保是“确定模式”
     QProgressDialog progressDialog("正在下载...", "取消", 0, 1, parentWidget);
     progressDialog.setWindowModality(Qt::WindowModal);
-    progressDialog.setMinimalDuration(0);
+    progressDialog.setMinimumDuration(0);
     progressDialog.setValue(0);  // 必须先设值
 
     QString fileName = QFileInfo(savePath).fileName();
