@@ -62,9 +62,10 @@ DownloadDialog::DownloadDialog(const QString &fileName, QWidget *parent)
 void DownloadDialog::setProgress(qint64 received, qint64 total)
 {
     if (total > 0) {
-        m_progressBar->setMaximum(static_cast<int>(total));
-        m_progressBar->setValue(static_cast<int>(received));
         double percent = (double)received / total * 100;
+        m_progressBar->setMaximum(100);
+        m_progressBar->setValue(static_cast<int>(percent));
+
         m_infoLabel->setText(QString("已下载: %1 / %2 (%3%)")
                                  .arg(received).arg(total).arg(percent, 0, 'f', 1));
     } else {
