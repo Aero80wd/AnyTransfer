@@ -46,46 +46,60 @@ bool FileDownloader::downloadFile(const QString &urlString, const QString &saveP
         return false;
     }
 
+    // ========================
     // 创建进度对话框
-    QProgressDialog progressDialog("正在下载...", "取消", 0, 100, parentWidget);
+    // ========================
+    // ✅ 关键：初始 maximum = 1，避免进入无限模式
+    QProgressDialog progressDialog("正在下载...", "取消", 0, 1, parentWidget);
     progressDialog.setWindowModality(Qt::WindowModal);
-    progressDialog.setMinimumDuration(0);
-
-    // ✅ 关键修复：避免 maximum=0 导致进度条进入“无限模式”
-    progressDialog.setMaximum(1);  // 至少为 1
+    progressDialog.setMinimalDuration(0);
     progressDialog.setValue(0);
 
     QString fileName = QFileInfo(savePath).fileName();
     progressDialog.setLabelText(QString("文件: %1").arg(fileName));
 
-    // 显示对话框，强制布局初始化
+    // 强制显示，初始化布局
     progressDialog.show();
     QCoreApplication::processEvents();
 
+    // ========================
     // 局部事件循环
+    // ========================
     QEventLoop loop;
 
+    // ========================
     // 下载状态变量
-    qint64 totalBytesReceived = 0;
+    // ========================
+    qint64 totalBytesReceived = 0;          // 手动累计已接收字节
     qint64 bytesReceivedLast = 0;
     qint64 startTime = QDateTime::currentMSecsSinceEpoch();
     double smoothedSpeed = 0.0;
-    const double SMOOTH_FACTOR = 0.3;  // 平滑系数
+    const double SMOOTH_FACTOR = 0.3;      // 平滑系数
 
-    qint64 bytesTotal = -1;
+    qint64 bytesTotal = -1;                // 总大小
 
-    // 在 metaDataChanged 中获取 Content-Length
+    // ========================
+    // 获取 Content-Length
+    // ========================
     QObject::connect(reply, &QNetworkReply::metaDataChanged, [&]() {
         QVariant header = reply->header(QNetworkRequest::ContentLengthHeader);
         if (header.isValid()) {
             bytesTotal = header.toLongLong();
             if (bytesTotal > 0) {
-                progressDialog.setMaximum(bytesTotal);  // ✅ 更新最大值
+                // ✅ 强制刷新进度条样式：先改一个值，再改回来
+                progressDialog.setMaximum(1);
+                QCoreApplication::processEvents();
+                progressDialog.setMaximum(static_cast<int>(bytesTotal));
+
+                // 立即更新进度
+                progressDialog.setValue(static_cast<int>(qMin(totalBytesReceived, bytesTotal)));
             }
         }
     });
 
+    // ========================
     // 定时器：每 30ms 更新 UI
+    // ========================
     QTimer timer;
     QObject::connect(&timer, &QTimer::timeout, [&]() {
         if (!reply) return;
@@ -102,14 +116,23 @@ bool FileDownloader::downloadFile(const QString &urlString, const QString &saveP
             startTime = now;
         }
 
-        // 更新进度条（确保 maximum > 0）
+        // ========================
+        // 更新进度条（关键：避免 setMaximum(0)）
+        // ========================
         if (bytesTotal > 0) {
-            progressDialog.setMaximum(bytesTotal);
-            progressDialog.setValue(qMin(currentReceived, bytesTotal));
+            // 如果 maximum 不对，强制刷新样式
+            if (progressDialog.maximum() != bytesTotal) {
+                progressDialog.setMaximum(1);
+                QCoreApplication::processEvents();
+                progressDialog.setMaximum(static_cast<int>(bytesTotal));
+            }
+            progressDialog.setValue(static_cast<int>(qMin(currentReceived, bytesTotal)));
         }
-        // 如果 bytesTotal 未知，保持当前 maximum，不设为 0
+        // 如果 bytesTotal 未知，不改 maximum，保持原值
 
+        // ========================
         // 格式化速度
+        // ========================
         QString speedText;
         if (smoothedSpeed < 1) {
             speedText = "0 B/s";
@@ -121,7 +144,9 @@ bool FileDownloader::downloadFile(const QString &urlString, const QString &saveP
             speedText = QString::number(smoothedSpeed / (1024.0 * 1024), 'f', 2) + " MB/s";
         }
 
+        // ========================
         // 计算剩余时间
+        // ========================
         QString timeLeftText = "计算中";
         if (smoothedSpeed > 1024 && bytesTotal > currentReceived && bytesTotal > 0) {
             qint64 remainingBytes = bytesTotal - currentReceived;
@@ -138,53 +163,65 @@ bool FileDownloader::downloadFile(const QString &urlString, const QString &saveP
             } else {
                 timeLeftText = QString("%1秒").arg(seconds);
             }
-        } else if (bytesTotal <= currentReceived) {
+        } else if (bytesTotal <= currentReceived && bytesTotal > 0) {
             timeLeftText = "完成";
         }
 
-        // ✅ 更新标签（精简为两行，避免撑开）
+        // ========================
+        // 更新标签（精简为两行）
+        // ========================
         progressDialog.setLabelText(
-            QString("文件: %1\n"
-                    "速度: %2  剩余: %3")
+            QString("文件: %1\n速度: %2  剩余: %3")
                 .arg(fileName)
                 .arg(speedText)
                 .arg(timeLeftText)
         );
 
+        // ========================
         // 强制刷新 UI
+        // ========================
         QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
     });
 
     timer.start(30);
 
+    // ========================
     // 取消下载
+    // ========================
     QObject::connect(&progressDialog, &QProgressDialog::canceled, [reply, &timer]() {
         timer.stop();
         reply->abort();
     });
 
-    // 写入文件并累计字节数
+    // ========================
+    // 写入文件
+    // ========================
     QObject::connect(reply, &QNetworkReply::readyRead, [&]() {
         QByteArray data = reply->readAll();
-        if (file.write(data) == -1) {
+        qint64 written = file.write(data);
+        if (written == -1) {
             qDebug() << "写入文件失败：" << file.errorString();
             reply->abort();
             return;
         }
-        totalBytesReceived += data.size();
+        totalBytesReceived += written;
     });
 
+    // ========================
     // 下载完成
+    // ========================
     bool success = false;
     QString errorString;
 
     QObject::connect(reply, &QNetworkReply::finished, [&]() {
         timer.stop();
 
-        // ✅ 强制完成：设置最大值和进度
+        // 强制完成
         if (bytesTotal > 0) {
-            progressDialog.setMaximum(bytesTotal);
-            progressDialog.setValue(bytesTotal);
+            progressDialog.setMaximum(1);
+            QCoreApplication::processEvents();
+            progressDialog.setMaximum(static_cast<int>(bytesTotal));
+            progressDialog.setValue(static_cast<int>(bytesTotal));
         }
 
         if (reply->error() == QNetworkReply::NoError) {
@@ -203,10 +240,14 @@ bool FileDownloader::downloadFile(const QString &urlString, const QString &saveP
         loop.quit();
     });
 
+    // ========================
     // 忽略 SSL 错误
+    // ========================
     QObject::connect(reply, &QNetworkReply::sslErrors, reply, static_cast<void(QNetworkReply::*)()>(&QNetworkReply::ignoreSslErrors));
 
+    // ========================
     // 开始局部事件循环
+    // ========================
     loop.exec();
 
     if (file.isOpen()) {
