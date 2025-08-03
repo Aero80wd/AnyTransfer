@@ -15,7 +15,14 @@
 // ========================
 
 
-
+static QString formatSize(qint64 bytes)
+{
+    if (bytes < 0) return "未知";
+    if (bytes < 1024) return QString::number(bytes) + " B";
+    if (bytes < 1024 * 1024) return QString::number(bytes / 1024.0, 'f', 2) + " KB";
+    if (bytes < 1024 * 1024 * 1024) return QString::number(bytes / (1024.0 * 1024), 'f', 2) + " MB";
+    return QString::number(bytes / (1024.0 * 1024 * 1024), 'f', 2) + " GB";
+}
 
 
 DownloadDialog::DownloadDialog(const QString &fileName, QWidget *parent)
@@ -65,9 +72,10 @@ void DownloadDialog::setProgress(qint64 received, qint64 total)
         double percent = (double)received / total * 100;
         m_progressBar->setMaximum(100);
         m_progressBar->setValue(static_cast<int>(percent));
-
+        QString total_str = formatSize(total);
+        QString received_str = formatSize(received);
         m_infoLabel->setText(QString("已下载: %1 / %2 (%3%)")
-                                 .arg(received).arg(total).arg(percent, 0, 'f', 1));
+                                 .arg(received_str).arg(total_str).arg(percent, 0, 'f', 1));
     } else {
         m_progressBar->setMaximum(0);
         m_infoLabel->setText(QString("已下载: %1 / 未知").arg(received));
@@ -104,14 +112,7 @@ FileDownloader::~FileDownloader()
 }
 
 // 格式化字节大小
-static QString formatSize(qint64 bytes)
-{
-    if (bytes < 0) return "未知";
-    if (bytes < 1024) return QString::number(bytes) + " B";
-    if (bytes < 1024 * 1024) return QString::number(bytes / 1024.0, 'f', 2) + " KB";
-    if (bytes < 1024 * 1024 * 1024) return QString::number(bytes / (1024.0 * 1024), 'f', 2) + " MB";
-    return QString::number(bytes / (1024.0 * 1024 * 1024), 'f', 2) + " GB";
-}
+
 
 bool FileDownloader::downloadFile(const QString &urlString, const QString &savePath, QWidget *parentWidget)
 {
