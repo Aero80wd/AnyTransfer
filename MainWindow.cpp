@@ -112,22 +112,38 @@ bool copyFileToFilesFolder(const QString &sourceFilePath)
 
     //QMessageBox::information(nullptr, "成功", "文件拷贝完成！");
     return true;
-}QString getPreferredLocalIP()
-{
-    // 尝试获取第一个非回环的 IPv4 地址
+}
+QString getPreferredLocalIP() {
     QList<QHostAddress> addresses = QNetworkInterface::allAddresses();
 
-    foreach (const QHostAddress &address, addresses) {
+    // 优先选择以 192.168 开头的地址
+    for (const QHostAddress &address : addresses) {
         if (address.protocol() == QAbstractSocket::IPv4Protocol &&
             !address.isLoopback() &&
-            !address.isLinkLocal() &&
-            address != QHostAddress::LocalHost) {
+            address.toString().startsWith("192.168")) {
+            return address.toString();
+            }
+    }
+
+    // 其次选择其他私有地址
+    for (const QHostAddress &address : addresses) {
+        if (address.protocol() == QAbstractSocket::IPv4Protocol &&
+            !address.isLoopback() &&
+            (address.toString().startsWith("10.") || address.toString().startsWith("172."))) {
+            return address.toString();
+            }
+    }
+
+    // 最后选择其他非回环地址
+    for (const QHostAddress &address : addresses) {
+        if (address.protocol() == QAbstractSocket::IPv4Protocol &&
+            !address.isLoopback()) {
             return address.toString();
             }
     }
 
     // 如果没有找到合适的地址，返回本地回环地址
-    return QHostAddress(QHostAddress::LocalHost).toString();
+    return "127.0.0.1";
 }
 
 MainWindow::MainWindow(QWidget *parent) :
@@ -137,7 +153,11 @@ MainWindow::MainWindow(QWidget *parent) :
     udpSocket->setSocketOption(QAbstractSocket::MulticastTtlOption,1);
     clientId = QUuid::createUuid().toString();
     initSlots();
-
+    do_udpStart_clicked();
+    initHttpServer();
+    initTrayIcon();
+    setWindowIcon(QIcon(":/res/image/icon.png"));
+    setAttribute(Qt::WA_QuitOnClose, false);
 }
 
 MainWindow::~MainWindow() {
@@ -145,17 +165,16 @@ MainWindow::~MainWindow() {
 }
 
 void MainWindow::initSlots() {
-    qDebug() << "MainWindow::initSlots";
     connect(ui->udp_start,&QPushButton::clicked,this,&MainWindow::do_udpStart_clicked);
+    connect(ui->udp_stop, &QPushButton::clicked,this,&MainWindow::do_udpStop_clicked);
     connect(ui->send_msg,&QPushButton::clicked,this,&MainWindow::do_msgSend_clicked);
-    connect(udpSocket,&QUdpSocket::readyRead,this,&MainWindow::do_socketReadyRead,Qt::QueuedConnection);
+    connect(udpSocket,&QUdpSocket::readyRead,this,&MainWindow::do_socketReadyRead);
     connect(ui->send_file,&QPushButton::clicked,this,&MainWindow::do_fileSend_clicked);
 }
 
 void MainWindow::do_udpStart_clicked() {
 
-    qDebug() << "MainWindow::do_udpStart_clicked";
-    QString ip = ui->udp_ip->text();
+    QString ip = ui->udp_ip->currentText();
     udpSocket->setProxy(QNetworkProxy::NoProxy);
     // 验证IP地址是否有效
     if (!groupAddress.setAddress(ip)) {
@@ -169,20 +188,26 @@ void MainWindow::do_udpStart_clicked() {
         return;
     }
 
-    quint16 port = ui->udp_port->text().toUInt();
+    quint16 port = ui->udp_port->value();
+    QString localIP = getPreferredLocalIP();
+    QHostAddress localAddress(localIP);
+
+    qDebug() << "尝试绑定到本地地址:" << localIP << "端口:" << port;
     if (port == 0) {
         ui->msg_show->appendPlainText("[ERROR] 无效的端口号");
         return;
     }
 
     // 检查 bind 是否成功
-    if (udpSocket->bind(QHostAddress::AnyIPv4, port, QUdpSocket::ShareAddress | QUdpSocket::ReuseAddressHint)) {
+    if (udpSocket->bind(localAddress, port, QUdpSocket::ShareAddress | QUdpSocket::ReuseAddressHint)) {
         qDebug() << "Socket bound successfully";
 
         // 检查 joinMulticastGroup 是否成功
         if (udpSocket->joinMulticastGroup(groupAddress)) {
             sendUdpMessage("<AT_MSGTYPE_NOTICE>||客户端" + clientId + "加入多播组");
             qDebug() << "Joined multicast group successfully";
+            ui->udp_start->setEnabled(false);
+            ui->udp_stop->setEnabled(true);
         } else {
             ui->msg_show->appendPlainText("[ERROR] 无法加入多播组" + ip + ":" + QString::number(port));
             qDebug() << "Failed to join multicast group:" << udpSocket->errorString();
@@ -192,7 +217,18 @@ void MainWindow::do_udpStart_clicked() {
         qDebug() << "Bind failed:" << udpSocket->errorString();
     }
 
-    initHttpServer();
+
+
+}
+
+void MainWindow::do_udpStop_clicked() {
+    ui->udp_start->setEnabled(true);
+    ui->udp_stop->setEnabled(false);
+    sendUdpMessage("<AT_MSGTYPE_NOTICE>||客户端" + clientId + "退出多播组");
+    ui->msg_show->appendPlainText("[*local] 客户端" + clientId + "退出多播组");
+    udpSocket->leaveMulticastGroup(groupAddress);
+    udpSocket->abort();
+
 
 }
 void MainWindow::do_msgSend_clicked() {
@@ -204,12 +240,15 @@ void MainWindow::do_msgSend_clicked() {
 
 void MainWindow::sendUdpMessage(QString msg) {
     quint16 port = ui->udp_port->text().toUInt();
+
     QByteArray datagram = msg.toUtf8();
     udpSocket->writeDatagram(datagram,groupAddress,port);
 }
 void MainWindow::do_socketReadyRead() {
+    qDebug() << "MainWindow::do_socketReadyRead";
     while(udpSocket->hasPendingDatagrams())
     {
+        qDebug() << "read a datagram";
         QByteArray datagram;
         datagram.resize(udpSocket->pendingDatagramSize());
         QHostAddress peerAddr;
@@ -244,12 +283,15 @@ void MainWindow::do_socketReadyRead() {
 
 void MainWindow::do_fileSend_clicked() {
     QString fileName = QFileDialog::getOpenFileName(this, tr("选择文件"), "", tr("所有文件 (*.*)"));
-    copyFileToFilesFolder(fileName);
-    QFileInfo fileInfo(fileName);
-    sendUdpMessage("<AT_MSGTYPE_FILE>||" + clientId + "||http://" + getPreferredLocalIP() + ":" + QString::number(fileServerPort) + "/get_file/" + fileInfo.fileName());
+    sendFile(fileName);
 }
 
-
+void MainWindow::sendFile(QString filepath) {
+    if (filepath == "") return;
+    copyFileToFilesFolder(filepath);
+    QFileInfo fileInfo(filepath);
+    sendUdpMessage("<AT_MSGTYPE_FILE>||" + clientId + "||http://" + getPreferredLocalIP() + ":" + QString::number(fileServerPort) + "/get_file/" + fileInfo.fileName());
+}
 void MainWindow::initHttpServer() {
     fileServer = new QHttpServer(this);
     fileServerPort = QRandomGenerator::global()->bounded(3000,10000);
@@ -280,4 +322,32 @@ void MainWindow::initHttpServer() {
     } else {
         sendUdpMessage("<AT_MSGTYPE_NOTICE>||" + clientId + "的文件服务器无法绑定到端口7777，请检查是否被占用！");
     }
+}
+
+void MainWindow::initTrayIcon() {
+    trayIcon = new QSystemTrayIcon(this);
+    trayIcon->setIcon(QIcon(":/res/image/icon.png"));
+    trayMenu = new QMenu(this);
+    QAction* openMainWindow = new QAction("主界面",this);
+    connect(openMainWindow,&QAction::triggered,this,&MainWindow::showNormal);
+    QAction* quitApp = new QAction("退出",this);
+    connect(quitApp,&QAction::triggered,this,[=] {
+        qApp->quit();
+    });
+    // 显式连接 activated 信号，处理双击和触发事件
+    connect(trayIcon, &QSystemTrayIcon::activated, this, [=](QSystemTrayIcon::ActivationReason reason) {
+        if (reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick) {
+            showNormal(); // 或者根据需要执行其他操作
+        }
+        // 注意：通常不需要在这里手动弹出菜单，设置 setContextMenu 后会自动处理右键
+        // 但如果自动行为不工作，可以尝试手动弹出（但这通常不是推荐做法）
+        // if (reason == QSystemTrayIcon::Context) {
+        //     trayMenu->popup(QCursor::pos()); // 手动弹出菜单
+        // }
+    });
+    trayMenu->addAction(openMainWindow);
+    trayMenu->addSeparator();
+    trayMenu->addAction(quitApp);
+    trayIcon->setContextMenu(trayMenu);
+    trayIcon->show();
 }

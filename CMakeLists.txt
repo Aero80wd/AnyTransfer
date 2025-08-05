@@ -5,8 +5,9 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 set(CMAKE_AUTOUIC ON)
-
-
+if(WIN32)
+    set(CMAKE_PREFIX_PATH "C:/Qt/6.9.1/msvc2022_64/lib/cmake")
+endif()
 find_package(Qt6 COMPONENTS
         Core
         Gui
@@ -20,7 +21,11 @@ add_executable(AnyTransfer main.cpp
         MainWindow.h
         MainWindow.ui
         FileDownloader.cpp
-        FileDownloader.h)
+        FileDownloader.h
+        UploadWidget.cpp
+        UploadWidget.h
+        UploadWidget.ui
+        resources.qrc)
 target_link_libraries(AnyTransfer
         Qt6::Core
         Qt6::Gui

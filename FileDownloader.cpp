@@ -29,7 +29,7 @@ DownloadDialog::DownloadDialog(const QString &fileName, QWidget *parent)
     : QDialog(parent)
     , m_canceled(false)
 {
-    setWindowTitle("正在下载...");
+    setWindowTitle("正在下载文件...");
     setWindowModality(Qt::WindowModal);
     setMinimumWidth(450);
     setModal(true);
@@ -134,7 +134,7 @@ bool FileDownloader::downloadFile(const QString &urlString, const QString &saveP
     // ========================
     // 使用自定义对话框
     // ========================
-    DownloadDialog dialog(QFileInfo(savePath).fileName(), parentWidget);
+    DownloadDialog dialog(QFileInfo(savePath).fileName(),parentWidget);
     dialog.show();
     QCoreApplication::processEvents();
 
