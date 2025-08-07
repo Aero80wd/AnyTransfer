@@ -123,20 +123,17 @@ bool UploadWidget::eventFilter(QObject *watch, QEvent *event) {
 void UploadWidget::timerEvent(QTimerEvent *event) {
     QScreen *scr = qApp->primaryScreen();
     int scr_w = scr->size().width();
-    if (show_flag && show_ani->state() == QAbstractAnimation::Stopped) {
-        move((scr_w - width()) * 0.9975, (QCursor::pos().y() - height()/2));
-    }
-    if (QCursor::pos().x() > scr_w-10) {
+
+    if (QCursor::pos().x() > scr_w-10 && QCursor::pos().y() > pos().y() && QCursor::pos().y() < pos().y() + height()) {
         if (show_flag) return;
-        show_ani->setEndValue(QPoint((scr_w - width()) * 0.9975, (QCursor::pos().y() - height()/2)));
         show_flag = true;
         show_ani->setDirection(QAbstractAnimation::Forward);
         show_ani->start();
 
     }
-    if (QCursor::pos().x() < scr_w-width()-10){
+    if (QCursor::pos().x() < scr_w-width()-10 || !(QCursor::pos().y() > pos().y() && QCursor::pos().y() < pos().y() + height())){
         if (!show_flag) return;
-        show_ani->setEndValue(QPoint((scr_w - width()) * 0.9975, (QCursor::pos().y() - height()/2)));
+        //show_ani->setEndValue(QPoint((scr_w - width()) * 0.9975, (QCursor::pos().y() - height()/2)));
         show_flag = false;
         show_ani->setDirection(QAbstractAnimation::Backward);
         show_ani->start();

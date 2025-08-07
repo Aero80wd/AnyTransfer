@@ -256,28 +256,43 @@ void MainWindow::do_socketReadyRead() {
         udpSocket->readDatagram(datagram.data(),datagram.size(),&peerAddr,&peerPort);
 
         QString str=datagram.data();
-        if (str.contains("<AT_MSGTYPE_NOTICE>")) {
-            ui->msg_show->appendPlainText("[NOTICE from client] " + str.split("||")[1]);
-            continue;
-        }
         QString peer="[从 "+peerAddr.toString()+":"+QString::number(peerPort)+" 发送] ";
+        if (str.contains("<AT_MSGTYPE_NOTICE>")) {
+            ui->msg_show->appendPlainText("[NOTICE] " + str.split("||")[1]);
+            trayIcon->showMessage("公告",str.split("||")[1],QSystemTrayIcon::Information);
+        }else if (str.contains("<AT_MSGTYPE_FILE>")) {
 
-        ui->msg_show->appendPlainText(peer+str);
 
-        if (str.contains("<AT_MSGTYPE_FILE>")) {
-            if (str.split("||")[1] == clientId) continue;
             QString fileUrl = str.split("||")[2];
+            if (str.split("||")[1] == clientId) continue;
+            ui->msg_show->appendPlainText(peer+"我发送了新文件"+fileUrl.split("/").last());
             FileDownloader downloader;
             bool success = downloader.downloadFile(
                 fileUrl,
                 "./files/" + fileUrl.split("/").last()
             );
             if (success) {
-                sendUdpMessage("文件" + fileUrl.split("/").last() + "成功接受");
+                sendUdpMessage("<AT_MSGTYPE_FILESTAT>||"+fileUrl.split("/").last()+"||OK");
             } else {
-                sendUdpMessage("文件" + fileUrl.split("/").last() + "接受失败");
+                sendUdpMessage("<AT_MSGTYPE_FILESTAT>||"+fileUrl.split("/").last()+"||FAILED");
+            }
+        }else if (str.contains("<AT_MSGTYPE_FILESTAT>")) {
+            if (str.split("||")[2] == "OK") {
+                ui->msg_show->appendPlainText(peer+"文件"+str.split("||")[1]+"接收成功");
+                trayIcon->showMessage("提示",peerAddr.toString()+":"+QString::number(peerPort)+" 收到了文件 "+str.split("||")[1],QSystemTrayIcon::Information);
+            } else {
+                ui->msg_show->appendPlainText(peer+"文件"+str.split("||")[1]+"接收失败");
+                trayIcon->showMessage("错误",peerAddr.toString()+":"+QString::number(peerPort)+" 未收到文件 "+str.split("||")[1],QSystemTrayIcon::Critical);
             }
         }
+        else {
+            ui->msg_show->appendPlainText(peer+str);
+        }
+
+
+
+
+
     }
 }
 
@@ -291,6 +306,8 @@ void MainWindow::sendFile(QString filepath) {
     copyFileToFilesFolder(filepath);
     QFileInfo fileInfo(filepath);
     sendUdpMessage("<AT_MSGTYPE_FILE>||" + clientId + "||http://" + getPreferredLocalIP() + ":" + QString::number(fileServerPort) + "/get_file/" + fileInfo.fileName());
+    trayIcon->showMessage("提示","文件" + fileInfo.fileName() + "已发送，等待接收......",QSystemTrayIcon::Information);
+
 }
 void MainWindow::initHttpServer() {
     fileServer = new QHttpServer(this);
@@ -336,7 +353,7 @@ void MainWindow::initTrayIcon() {
     });
     // 显式连接 activated 信号，处理双击和触发事件
     connect(trayIcon, &QSystemTrayIcon::activated, this, [=](QSystemTrayIcon::ActivationReason reason) {
-        if (reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick) {
+        if (reason == QSystemTrayIcon::Trigger) {
             showNormal(); // 或者根据需要执行其他操作
         }
         // 注意：通常不需要在这里手动弹出菜单，设置 setContextMenu 后会自动处理右键
