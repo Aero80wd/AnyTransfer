@@ -165,13 +165,21 @@ bool FileDownloader::downloadFile(const QString &urlString, const QString &saveP
         qint64 now = QDateTime::currentMSecsSinceEpoch();
         double deltaTime = now - startTime;
 
-        // 计算平滑速度
-        if (deltaTime > 0) {
+        // ✅ 只在有新数据时计算速度
+        if (currentReceived > bytesReceivedLast && deltaTime > 0) {
             double instantaneousSpeed = (currentReceived - bytesReceivedLast) * 1000.0 / deltaTime;
-            smoothedSpeed = smoothedSpeed * (1.0 - SMOOTH_FACTOR) + instantaneousSpeed * SMOOTH_FACTOR;
-            bytesReceivedLast = currentReceived;
-            startTime = now;
+
+            // ✅ 速度归零保护
+            if (instantaneousSpeed < 1 && smoothedSpeed > 0) {
+                // 保持上一次速度，不突降为 0
+            } else {
+                smoothedSpeed = smoothedSpeed * (1.0 - SMOOTH_FACTOR) + instantaneousSpeed * SMOOTH_FACTOR;
+            }
         }
+
+        // 更新基准值
+        bytesReceivedLast = currentReceived;
+        startTime = now;
 
         // 格式化速度
         QString speedText;
@@ -213,7 +221,6 @@ bool FileDownloader::downloadFile(const QString &urlString, const QString &saveP
 
         QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
     });
-
     timer.start(30);
 
     // 取消下载
