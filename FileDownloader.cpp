@@ -165,21 +165,13 @@ bool FileDownloader::downloadFile(const QString &urlString, const QString &saveP
         qint64 now = QDateTime::currentMSecsSinceEpoch();
         double deltaTime = now - startTime;
 
-        // ✅ 只在有新数据时计算速度
-        if (currentReceived > bytesReceivedLast && deltaTime > 0) {
+        // 计算平滑速度
+        if (deltaTime > 0) {
             double instantaneousSpeed = (currentReceived - bytesReceivedLast) * 1000.0 / deltaTime;
-
-            // ✅ 速度归零保护
-            if (instantaneousSpeed < 1 && smoothedSpeed > 0) {
-                // 保持上一次速度，不突降为 0
-            } else {
-                smoothedSpeed = smoothedSpeed * (1.0 - SMOOTH_FACTOR) + instantaneousSpeed * SMOOTH_FACTOR;
-            }
+            smoothedSpeed = smoothedSpeed * (1.0 - SMOOTH_FACTOR) + instantaneousSpeed * SMOOTH_FACTOR;
+            bytesReceivedLast = currentReceived;
+            startTime = now;
         }
-
-        // 更新基准值
-        bytesReceivedLast = currentReceived;
-        startTime = now;
 
         // 格式化速度
         QString speedText;
@@ -221,6 +213,7 @@ bool FileDownloader::downloadFile(const QString &urlString, const QString &saveP
 
         QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
     });
+
     timer.start(30);
 
     // 取消下载
@@ -231,30 +224,16 @@ bool FileDownloader::downloadFile(const QString &urlString, const QString &saveP
 
     // 写入文件
     QObject::connect(reply, &QNetworkReply::readyRead, [&]() {
-        timeoutTimer.start(); // 重启超时
-
         while (reply->bytesAvailable() > 0) {
             QByteArray data = reply->readAll();
-            if (data.isEmpty()) break;
-
             qint64 written = file.write(data);
             if (written == -1) {
-                qDebug() << "❌ 写入失败：" << file.errorString();
+                qDebug() << "写入失败：" << file.errorString();
                 reply->abort();
                 return;
             }
-
-            file.flush(); // 强制写入
             totalBytesReceived += written;
-
-            // 每 10MB 打印一次日志
-            static qint64 lastLog = 0;
-            if (totalBytesReceived - lastLog > 10 * 1024 * 1024) {
-                qDebug() << "📥 已下载：" << formatSize(totalBytesReceived);
-                lastLog = totalBytesReceived;
-            }
         }
-
         QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
     });
 
@@ -263,35 +242,35 @@ bool FileDownloader::downloadFile(const QString &urlString, const QString &saveP
     QString errorString;
 
     QObject::connect(reply, &QNetworkReply::finished, [&]() {
-        timeoutTimer.stop();
         timer.stop();
 
-        qDebug() << "🏁 finished 信号触发";
-
-        // 强制读取剩余数据
-        int flushCount = 0;
-        while (reply->bytesAvailable() > 0 && flushCount < 10) {
+        // 补读最后数据
+        if (reply->bytesAvailable() > 0) {
             QByteArray data = reply->readAll();
             if (!data.isEmpty()) {
                 file.write(data);
                 totalBytesReceived += data.size();
-                qDebug() << "📦 补读数据：" << data.size();
             }
-            flushCount++;
         }
 
         file.close();
 
+        // 获取真实大小
         QFileInfo finfo(savePath);
         qint64 finalSize = finfo.size();
 
-        qDebug() << "✅ 最终文件大小：" << formatSize(finalSize);
-
+        // 最终更新
         dialog.setProgress(finalSize, finalSize);
         dialog.setSpeed("0 B/s");
         dialog.setTimeLeft("完成");
 
-        success = (reply->error() == QNetworkReply::NoError);
+        if (reply->error() == QNetworkReply::NoError) {
+            success = true;
+        } else {
+            errorString = reply->errorString();
+            success = false;
+        }
+
         QCoreApplication::processEvents();
         loop.quit();
     });
