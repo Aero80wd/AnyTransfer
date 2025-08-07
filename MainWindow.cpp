@@ -264,8 +264,9 @@ void MainWindow::do_socketReadyRead() {
 
 
             QString fileUrl = str.split("||")[2];
-            if (str.split("||")[1] == clientId) continue;
             ui->msg_show->appendPlainText(peer+"我发送了新文件"+fileUrl.split("/").last());
+            if (str.split("||")[1] == clientId) continue;
+
             FileDownloader downloader;
             bool success = downloader.downloadFile(
                 fileUrl,
