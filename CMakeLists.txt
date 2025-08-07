@@ -25,7 +25,15 @@ add_executable(AnyTransfer main.cpp
         UploadWidget.cpp
         UploadWidget.h
         UploadWidget.ui
-        resources.qrc)
+        resources.qrc
+        resource.rc
+)
+
+if(CMAKE_BUILD_TYPE STREQUAL "Release")
+    set_target_properties(${PROJECT_NAME} PROPERTIES
+            WIN32_EXECUTABLE ON
+    )
+endif()
 target_link_libraries(AnyTransfer
         Qt6::Core
         Qt6::Gui
