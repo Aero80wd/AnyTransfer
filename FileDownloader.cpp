@@ -9,6 +9,7 @@
 #include <QFileInfo>
 #include <QMessageBox>
 #include <QDebug>
+#include <qthread.h>
 
 // ========================
 // 内部类：DownloadDialog（嵌入 filedownloader.cpp）
