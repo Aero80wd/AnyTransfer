@@ -9,7 +9,6 @@
 #include <QFileInfo>
 #include <QMessageBox>
 #include <QDebug>
-#include <qthread.h>
 
 // ========================
 // 内部类：DownloadDialog（嵌入 filedownloader.cpp）
@@ -117,9 +116,6 @@ FileDownloader::~FileDownloader()
 
 bool FileDownloader::downloadFile(const QString &urlString, const QString &savePath, QWidget *parentWidget)
 {
-    qDebug() << "🚀 开始下载大文件：" << urlString;
-    qDebug() << "💾 保存路径：" << savePath;
-
     QUrl url(urlString);
     if (!url.isValid()) {
         QMessageBox::critical(parentWidget, "错误", "无效的URL");
@@ -138,7 +134,7 @@ bool FileDownloader::downloadFile(const QString &urlString, const QString &saveP
     // ========================
     // 使用自定义对话框
     // ========================
-    DownloadDialog dialog(QFileInfo(savePath).fileName(), parentWidget);
+    DownloadDialog dialog(QFileInfo(savePath).fileName(),parentWidget);
     dialog.show();
     QCoreApplication::processEvents();
 
@@ -152,35 +148,15 @@ bool FileDownloader::downloadFile(const QString &urlString, const QString &saveP
 
     qint64 bytesTotal = -1;
 
-    // ========================
     // 获取文件总大小
-    // ========================
     QObject::connect(reply, &QNetworkReply::metaDataChanged, [&]() {
         QVariant header = reply->header(QNetworkRequest::ContentLengthHeader);
         if (header.isValid()) {
             bytesTotal = header.toLongLong();
-            qDebug() << "📁 文件总大小：" << formatSize(bytesTotal);
-        } else {
-            qDebug() << "⚠️ 服务器未返回 Content-Length";
         }
     });
 
-    // ========================
-    // 超时检测（防卡死）
-    // ========================
-    QTimer timeoutTimer;
-    timeoutTimer.setSingleShot(false);
-    timeoutTimer.setInterval(60000); // 60秒无数据则记录
-    QObject::connect(&timeoutTimer, &QTimer::timeout, [&]() {
-        if (reply->bytesAvailable() == 0 && !reply->isFinished()) {
-            qDebug() << "⏰ 60秒无新数据，当前已下载：" << formatSize(totalBytesReceived);
-        }
-    });
-    timeoutTimer.start();
-
-    // ========================
     // 定时器：每 30ms 更新 UI
-    // ========================
     QTimer timer;
     QObject::connect(&timer, &QTimer::timeout, [&]() {
         if (!reply) return;
@@ -245,22 +221,15 @@ bool FileDownloader::downloadFile(const QString &urlString, const QString &saveP
 
         QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
     });
-
     timer.start(30);
 
-    // ========================
     // 取消下载
-    // ========================
-    QObject::connect(&dialog, &QDialog::rejected, [reply, &timer, &timeoutTimer]() {
-        qDebug() << "🛑 用户取消下载";
+    QObject::connect(&dialog, &QDialog::rejected, [reply, &timer]() {
         timer.stop();
-        timeoutTimer.stop();
         reply->abort();
     });
 
-    // ========================
-    // 写入文件（加强版）
-    // ========================
+    // 写入文件
     QObject::connect(reply, &QNetworkReply::readyRead, [&]() {
         timeoutTimer.start(); // 重启超时
 
@@ -275,12 +244,12 @@ bool FileDownloader::downloadFile(const QString &urlString, const QString &saveP
                 return;
             }
 
-            file.flush(); // 强制写入磁盘
+            file.flush(); // 强制写入
             totalBytesReceived += written;
 
-            // 每 50MB 打印一次日志
+            // 每 10MB 打印一次日志
             static qint64 lastLog = 0;
-            if (totalBytesReceived - lastLog > 50 * 1024 * 1024) {
+            if (totalBytesReceived - lastLog > 10 * 1024 * 1024) {
                 qDebug() << "📥 已下载：" << formatSize(totalBytesReceived);
                 lastLog = totalBytesReceived;
             }
@@ -289,66 +258,48 @@ bool FileDownloader::downloadFile(const QString &urlString, const QString &saveP
         QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
     });
 
-    // ========================
-    // 下载完成（加强版）
-    // ========================
+    // 下载完成
     bool success = false;
     QString errorString;
 
     QObject::connect(reply, &QNetworkReply::finished, [&]() {
-        qDebug() << "🏁 finished 信号触发";
         timeoutTimer.stop();
         timer.stop();
 
-        // 强制读取剩余数据（最多尝试10次）
+        qDebug() << "🏁 finished 信号触发";
+
+        // 强制读取剩余数据
         int flushCount = 0;
         while (reply->bytesAvailable() > 0 && flushCount < 10) {
             QByteArray data = reply->readAll();
             if (!data.isEmpty()) {
-                qint64 written = file.write(data);
-                if (written != -1) {
-                    totalBytesReceived += written;
-                    qDebug() << "📦 补读数据：" << formatSize(data.size());
-                }
+                file.write(data);
+                totalBytesReceived += data.size();
+                qDebug() << "📦 补读数据：" << data.size();
             }
             flushCount++;
-            QThread::msleep(10); // 短暂等待
         }
 
         file.close();
 
-        // 获取真实大小
         QFileInfo finfo(savePath);
         qint64 finalSize = finfo.size();
 
-        qDebug() << "✅ 下载完成，最终大小：" << formatSize(finalSize);
+        qDebug() << "✅ 最终文件大小：" << formatSize(finalSize);
 
-        // 最终更新 UI
         dialog.setProgress(finalSize, finalSize);
         dialog.setSpeed("0 B/s");
         dialog.setTimeLeft("完成");
 
-        if (reply->error() == QNetworkReply::NoError) {
-            success = true;
-            qDebug() << "🎉 下载成功！";
-        } else {
-            errorString = reply->errorString();
-            success = false;
-            qDebug() << "❌ 下载失败：" << errorString;
-        }
-
+        success = (reply->error() == QNetworkReply::NoError);
         QCoreApplication::processEvents();
         loop.quit();
     });
 
-    // ========================
-    // 忽略 SSL 错误（测试用）
-    // ========================
+    // 忽略 SSL 错误
     QObject::connect(reply, &QNetworkReply::sslErrors, reply, static_cast<void(QNetworkReply::*)()>(&QNetworkReply::ignoreSslErrors));
 
-    // ========================
     // 开始局部事件循环
-    // ========================
     loop.exec();
 
     if (file.isOpen()) {
@@ -357,7 +308,6 @@ bool FileDownloader::downloadFile(const QString &urlString, const QString &saveP
 
     if (!success) {
         QFile::remove(savePath);
-        qDebug() << "🗑️ 删除不完整文件：" << savePath;
     }
 
     return success;
